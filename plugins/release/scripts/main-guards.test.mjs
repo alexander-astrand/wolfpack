@@ -17,6 +17,7 @@ const SCRIPTS = [
   ['release/scripts/usage.mjs', ['--help'], ''],
   ['release/scripts/daily-budget.mjs', ['--status'], ''],
   ['release/scripts/budget-lift.mjs', ['--parse', 'hello'], ''],
+  ['release/scripts/overnight.mjs', [], ''],
   ['release/scripts/council-roles.mjs', ['--help'], ''],
   ['design/scripts/bengan-boys.mjs', ['--help'], ''],
   ['design/scripts/gallery.mjs', ['--help'], ''],
@@ -95,7 +96,7 @@ describe('main guards run through a symlink', () => {
       expect(r.error).toBeUndefined()
       // main ran: it printed a usage line or a result (a skipped main prints nothing).
       expect(`${r.stdout}${r.stderr}`.trim().length).toBeGreaterThan(0)
-    })
+    }, 20000) // spawnSync's own limit: tier-readers' CLI probes in a temp HOME pass Vitest's 5 s under a full run
   }
 
   for (const path of HOOKS) {

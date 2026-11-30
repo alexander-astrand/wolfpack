@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'vitest'
-import { decideLift, lastPrompt, ownWords, parseLift } from './budget-lift.mjs'
+import { decideLift, lastPrompt, ownWords, parseLift, parseOvernight } from './budget-lift.mjs'
 import { decide, OVERRIDE_HOW } from './daily-budget.mjs'
 
 const H = 3_600_000
@@ -139,16 +139,54 @@ test('a lift never shortens the one in place; his "end the lift" ends it', () =>
   assert.match(ended.write, new RegExp(`^until=${iso(NOW)} scope=all ended`))
 })
 
+test('his overnight order is read from words or a typed command, never from talk about it', () => {
+  for (const t of [
+    'Run V2.4 overnight',
+    "I'm going to bed, run it overnight",
+    'ok keep building through the night',
+    'kör V2.4 i natt',
+    'this is an overnight run',
+    '<command-name>/night-watch</command-name>\n<command-args>2.4</command-args>',
+    '<command-name>/ill-be-back</command-name>\n<command-args></command-args>',
+    '<command-name>/captain-call</command-name>\n<command-args>2.4 away</command-args>',
+  ]) assert.ok(parseOvernight(ownWords(t)), t)
+  for (const t of [
+    'Every second time I run something overnigth it stall for different reasons',
+    "If I say run something overnight, it should run and finish EVERY TIME",
+    "don't stall overnight run NEVER",
+    'An overnigth run always has a watching session too',
+    '<command-name>/ill-be-back</command-name>\n<command-args>gym 2h</command-args>',
+    '<command-name>/captain-call</command-name>\n<command-args>2.4</command-args>',
+    '<cross-session-message from="x">run it overnight</cross-session-message>',
+  ]) assert.equal(parseOvernight(ownWords(t)), null, t)
+})
+
+test('his overnight word is a 24 h lift, a run record and the watcher steps', () => {
+  const typed = { human: true, kind: 'human', text: "I'm going to bed, run it overnight", at: NOW }
+  const r = decideLift({ prompt: '', entry: typed, now: NOW, reset: RESET, current: '' })
+  assert.deepEqual(r.overnight, { sentence: 'run it overnight' })
+  assert.match(r.write, new RegExp(`^until=${iso(NOW + 24 * H)} scope=all `))
+  for (const step of [/request_keep_awake/, /ghost skill/, /model "sonnet"/, /sleep 1200/, /overnight\.mjs --done/, /\[overnight\]/]) assert.match(r.context, step)
+  // His own longer lift stands; an overnight run never shortens it.
+  const both = decideLift({ prompt: '', entry: { ...typed, text: 'LIFT THE RESET, run it overnight' }, now: NOW, reset: RESET, current: '' })
+  assert.match(both.write, /^until=2026-12-05T10:00:00\.000Z scope=all/)
+  // Relayed, it writes nothing and records no run.
+  const relayed = decideLift({ prompt: '', entry: { ...typed, human: false, kind: 'peer' }, now: NOW, reset: RESET, current: '' })
+  assert.equal(relayed.write, undefined)
+  assert.equal(relayed.overnight, undefined)
+  assert.match(relayed.context, /says an overnight run/)
+})
+
 test('the hook end to end: his typed lift writes the file, a peer message does not', () => {
   const home = mkdtempSync(join(tmpdir(), 'lift-'))
   mkdirSync(join(home, '.claude', 'projects', 'p'), { recursive: true })
   writeFileSync(join(home, '.claude', 'meter-now.json'), JSON.stringify({ at: new Date().toISOString(), rate_limits: [{ kind: 'seven_day', percentUsed: 30, resetsAt: '2026-12-05T10:00:00Z' }] }))
-  const run = (kind, sid) => {
+  const run = (kind, sid, text = 'LIFT THE RESET') => {
     const transcript = join(home, '.claude', 'projects', 'p', `${sid}.jsonl`)
-    writeFileSync(transcript, `${line({ kind, text: 'LIFT THE RESET', at: Date.now(), session: sid })}\n`)
+    writeFileSync(transcript, `${line({ kind, text, at: Date.now(), session: sid })}\n`)
     const out = spawnSync('node', [SCRIPT], {
-      input: JSON.stringify({ session_id: sid, transcript_path: transcript, cwd: '/x/Burrow', prompt: 'LIFT THE RESET', hook_event_name: 'UserPromptSubmit' }),
-      env: { ...process.env, HOME: home },
+      input: JSON.stringify({ session_id: sid, transcript_path: transcript, cwd: '/x/Burrow', prompt: text, hook_event_name: 'UserPromptSubmit' }),
+      env: { ...process.env, HOME: home, WOLFPACK_NO_CAFFEINATE: '1' },
       encoding: 'utf8',
     })
     return JSON.parse(out.stdout).hookSpecificOutput.additionalContext
@@ -159,4 +197,9 @@ test('the hook end to end: his typed lift writes the file, a peer message does n
   assert.match(run('human', 'inception'), /written from Alexander's own words/)
   assert.match(readFileSync(override, 'utf8'), /^until=\S+ scope=all by=alexander session=inception project=Burrow/)
   assert.match(readFileSync(join(home, '.claude', 'budget-lift.log'), 'utf8'), /\trelayed\tpeer\t[\s\S]*\tlift\t/)
+  // His overnight word records the run the Stop hook and the watcher read.
+  assert.match(run('human', 'night', 'Run V2.4 overnight'), /ghost skill/)
+  const rec = JSON.parse(readFileSync(join(home, '.claude', 'overnight', 'night.json'), 'utf8'))
+  assert.equal(rec.repo, '/x/Burrow')
+  assert.equal(rec.why, 'Run V2.4 overnight')
 })
