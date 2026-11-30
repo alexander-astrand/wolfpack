@@ -16,6 +16,7 @@ const SCRIPTS = [
   ['core/scripts/wrap-facts.mjs', [], ''],
   ['release/scripts/usage.mjs', ['--help'], ''],
   ['release/scripts/daily-budget.mjs', ['--status'], ''],
+  ['release/scripts/budget-lift.mjs', ['--parse', 'hello'], ''],
   ['release/scripts/council-roles.mjs', ['--help'], ''],
   ['design/scripts/bengan-boys.mjs', ['--help'], ''],
   ['design/scripts/gallery.mjs', ['--help'], ''],
