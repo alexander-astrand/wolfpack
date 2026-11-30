@@ -35,3 +35,5 @@ The reason says what Alexander can still do: `running`, `gym`, `sleeping`, `meet
 The final line of the reply that switches it on is `Next: nothing, done.` or the job's own next step (norms.md, "Last line").
 
 `/captain-call <version> away` starts a release already in this mode, for an unattended overnight run.
+
+**Asleep is an overnight run** (norms.md, `[overnight]`): `/ill-be-back` with no reason or `sleeping`, typed by him, makes the lift hook write a 24 h lift, start `caffeinate` and record the run. While a job runs, start the `ghost` watcher in that same turn and keep the watchdog until `overnight.mjs --done`.

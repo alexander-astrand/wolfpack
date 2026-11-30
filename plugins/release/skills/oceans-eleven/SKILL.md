@@ -157,7 +157,7 @@ An argument to `/captain-call` (default normal); `/night-watch <version>` is slo
 | **normal** | This table as written; how many agents run side by side is lesson `[parallel]`'s rule, not set here. One editing agent per lane, one browser-using agent per tab (each QA agent opens its own with `tabs_create` and closes it), one migration writer at a time, Fable within `stars=`. |
 | **quick** | Decide and move on. Agents side by side as normal (`[parallel]`). Sonnet wherever the spec is clear; builders check as text only; `bengt-johansson` only on flows (sign-up, waitlist, access, links); no `mosbius-designs` unless a step is marked important design; `stars=0`. |
 
-**Pace to the 5-hour window** (`[parallel]` in lessons.md): `get_usage` before each batch of spawns; how many at once is the `[parallel]` rule whatever the speed; none started above 85% of the 5-hour window.
+**Pace to the 5-hour window** (`[parallel]` in lessons.md): `get_usage` before each batch of spawns; how many at once is the `[parallel]` rule whatever the speed; none started above 85% of the 5-hour window, except in an overnight run (norms.md `[overnight]`), which spawns to the account's own limit and then sleeps to its reset in the background.
 
 Parallel saves wall-clock, not tokens: Hank's per-agent budgets are the same at every speed, and side-by-side agents still keep to separate lanes and tabs.
 
