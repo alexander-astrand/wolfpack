@@ -376,15 +376,24 @@ describe('the week', () => {
     ])
   })
 
-  it('never lets a reading drop below an earlier one in the same week', () => {
+  it('sends readings as they are, so a mid-week reset survives', () => {
     const root = tmp()
     const meterNow = join(root, 'meter-now.json')
     const meterTicks = join(root, 'ticks.log')
-    writeFileSync(meterNow, JSON.stringify({ at: at(1), rate_limits: [{ kind: 'seven_day', percentUsed: 36, resetsAt: RESET }] }))
-    writeFileSync(meterTicks, `2026-10-28T13:00:00.000Z\tseven_day\t36\t37\t${RESET}`)
+    writeFileSync(meterNow, JSON.stringify({ at: at(1), rate_limits: [{ kind: 'seven_day', percentUsed: 3, resetsAt: RESET }] }))
+    writeFileSync(
+      meterTicks,
+      [
+        `2026-10-28T13:00:00.000Z\tseven_day\t99\t100\t${RESET}`,
+        `2026-10-28T13:05:00.000Z\tseven_day\t100\t0\t${RESET}`, // the reset: same resets_at, 100 to 0
+        `2026-10-28T13:10:00.000Z\tseven_day\t0\t1\t${RESET}`,
+      ].join('\n'),
+    )
     expect(readingsPart({ meterNow, meterTicks, now: NOW })).toEqual([
-      { at: '2026-10-28T13:00:00.000Z', pct: 37, resets_at: RESET },
-      { at: at(1), pct: 37, resets_at: RESET },
+      { at: '2026-10-28T13:00:00.000Z', pct: 100, resets_at: RESET },
+      { at: '2026-10-28T13:05:00.000Z', pct: 0, resets_at: RESET },
+      { at: '2026-10-28T13:10:00.000Z', pct: 1, resets_at: RESET },
+      { at: at(1), pct: 3, resets_at: RESET },
     ])
   })
 })

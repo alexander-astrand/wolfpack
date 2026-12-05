@@ -517,10 +517,8 @@ export function readingsPart({ meterNow, meterTicks, now = Date.now() }) {
   const ok = all
     .filter((x) => x.kind === 'seven_day' && x.t <= now && x.t <= x.r && x.t > x.r - 7 * DAY && Number.isFinite(x.pct) && x.pct >= 0 && x.pct <= 100)
     .sort((a, b) => a.t - b.t)
-  // the week's meter only climbs, so a reading lower than one before it in the same week (the
-  // tick log's 37 at 22:50, then meter-now.json's 36 at 22:53 on 3 Nov) keeps the higher figure
-  const top = new Map()
-  for (const x of ok) top.set(x.r, (x.pct = Math.max(x.pct, top.get(x.r) ?? 0)))
+  // Sent as read, never raised to the week's highest so far: a mid-week reset (2 Dec 2026, 100 to 0
+  // with the same resets_at) must reach Burrow, which drops stale dips itself (lib/meter-climb.ts).
   const keep = []
   ok.forEach((x, i) => {
     const prev = ok[i - 1]
