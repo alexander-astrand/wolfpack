@@ -20,7 +20,7 @@
 // --all: every row, not only the silent ones.
 //
 // An empty print means everything is alive. The last write ignores `.git`,
-// `node_modules` (lane.mjs symlinks it, an install writes thousands) and
+// `node_modules` (lane.mjs clones it, an install writes thousands) and
 // `.next` (a dev server rewrites it with no agent at work), and never follows
 // a symlink.
 

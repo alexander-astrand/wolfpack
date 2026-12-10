@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { pickPort } from './lane.mjs'
+import { missingDeps, pickPort } from './lane.mjs'
 
 const script = fileURLToPath(new URL('./lane.mjs', import.meta.url))
 const git = (cwd, ...args) =>
@@ -13,31 +13,38 @@ const lane = (cwd, ...args) => spawnSync('node', [script, ...args], { cwd, encod
 
 // A main checkout `App` in a temp folder, with a kit.json, an env file, a
 // lock file and an installed node_modules.
-function repo({ kit = { project: { devPort: 7300 } }, modules = true } = {}) {
+function repo({ kit = { project: { devPort: 7300 } }, modules = true, lock = '{"lockfileVersion":3}\n' } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'lane-'))) // git prints /private/var on macOS
   const main = join(root, 'App')
   mkdirSync(join(main, '.claude'), { recursive: true })
   git(root, 'init', '-q', '-b', 'main', main)
   writeFileSync(join(main, '.claude', 'kit.json'), JSON.stringify(kit))
   writeFileSync(join(main, 'package.json'), '{"name":"app"}\n')
-  writeFileSync(join(main, 'package-lock.json'), '{"lockfileVersion":3}\n')
+  writeFileSync(join(main, 'package-lock.json'), lock)
   writeFileSync(join(main, '.gitignore'), 'node_modules/\n.env.local\n')
   git(main, 'add', '.')
   git(main, 'commit', '-q', '-m', 'init')
   writeFileSync(join(main, '.env.local'), 'X=1\n')
-  if (modules) mkdirSync(join(main, 'node_modules', 'dep'), { recursive: true })
+  if (modules) {
+    mkdirSync(join(main, 'node_modules', 'dep'), { recursive: true })
+    writeFileSync(join(main, 'node_modules', 'dep', 'package.json'), '{"name":"dep"}\n')
+  }
   return { root, main }
 }
 
 describe('lane', () => {
-  it('adds a lane beside the checkout with env, linked deps and its own port', () => {
+  it('adds a lane beside the checkout with env, cloned deps and its own port', () => {
     const { root, main } = repo()
     const r = lane(main, 'add', 'e2c')
     expect(r.status, r.stderr).toBe(0)
     const path = join(root, 'App-lanes', 'e2c')
-    expect(r.stdout.trim()).toBe(`lane e2c: ${path} port 7301 branch e2c (deps linked, env copied, db skipped)`)
+    expect(r.stdout.trim()).toBe(`lane e2c: ${path} port 7301 branch e2c (deps cloned, env copied, db skipped)`)
     expect(readFileSync(join(path, '.env.local'), 'utf8')).toBe('X=1\n')
-    expect(lstatSync(join(path, 'node_modules')).isSymbolicLink()).toBe(true)
+    // A real folder, not a link (Turbopack refuses a node_modules outside the root), and the lane's own.
+    expect(lstatSync(join(path, 'node_modules')).isDirectory()).toBe(true)
+    expect(existsSync(join(path, 'node_modules', 'dep', 'package.json'))).toBe(true)
+    writeFileSync(join(path, 'node_modules', 'dep', 'lane-only.js'), '')
+    expect(existsSync(join(main, 'node_modules', 'dep', 'lane-only.js'))).toBe(false)
     expect(git(path, 'status', '--porcelain')).toBe('')
     expect(git(path, 'branch', '--show-current')).toBe('e2c')
     // A second lane skips the first one's port; --port wins.
@@ -53,6 +60,26 @@ describe('lane', () => {
     const { main } = repo({ kit: { project: { install: 'mkdir node_modules' } }, modules: false })
     const r = lane(main, 'add', 'x', '--base', 'main')
     expect(r.stdout).toMatch(/port 5174 branch x \(deps installed \(mkdir node_modules\)/)
+  })
+
+  // Burrow V2.8: main's node_modules lacked astronomy-engine, and every lane that shared it failed.
+  it("installs instead of cloning when main's node_modules lacks a package the lock names", () => {
+    const lock = JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'app' },
+        'node_modules/dep': { version: '1.0.0' },
+        'node_modules/astronomy-engine': { version: '2.1.19' },
+        'node_modules/@next/swc-linux-x64-gnu': { version: '15.0.0', optional: true },
+        'node_modules/dep/node_modules/inner': { version: '1.0.0' },
+      },
+    })
+    const { main } = repo({ kit: { project: { devPort: 7300, install: 'mkdir node_modules' } }, lock })
+    expect(missingDeps(main)).toEqual(['astronomy-engine'])
+    const r = lane(main, 'add', 'x')
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toMatch(/\(deps installed \(mkdir node_modules; main's node_modules lacks astronomy-engine\)/)
+    expect(lane(main, 'add', 'y', '--no-install').stdout).toMatch(/deps skipped; main's node_modules lacks astronomy-engine/)
   })
 
   // Kit 1.7 review: a failed install used to leave a half lane that a retry called "already exists".
