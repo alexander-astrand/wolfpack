@@ -12,8 +12,10 @@
 // add: a worktree at <parent>/<Project>-lanes/<name> (beside the main
 //   checkout, never under .claude/), on branch <b> (default <name>; made from
 //   --base, default the main checkout's branch, when it doesn't exist yet).
-//   Then .env.local copied from the main checkout; node_modules symlinked
-//   from the main checkout when the lock files match, else the install
+//   Then .env.local and every gitignored supabase/**/.env copied from the
+//   main checkout (the line names them, never their values); node_modules cloned
+//   (copy-on-write) from the main checkout when the lock files match and
+//   main's install holds every package the lock names, else the install
 //   command (kit.json project.install, else npm ci / pnpm / yarn / bun by the
 //   lock file); a free dev port from project.devPort + 1 up (or --port); and
 //   `supabase link --project-ref <refs.dev>` when the project has supabase/.
@@ -28,7 +30,7 @@
 // lane stays clean for the builder's "tree is clean" check.
 
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -91,16 +93,54 @@ export async function pickPort(kit, taken, free = portFree) {
   throw new Error(`No free port from ${start} to ${start + 199}`)
 }
 
-// Link the main checkout's node_modules when the lane's lock file is the same,
-// else run the install command. 'none' when the project has no package.json.
+// The packages an npm lock file (v2 or v3) names at the top of node_modules
+// that `dir`'s node_modules doesn't hold. Optional ones (another platform's
+// binaries) are left out. Other lock files: [] (not checked).
+export function missingDeps(dir, lockFile = 'package-lock.json') {
+  if (lockFile !== 'package-lock.json') return []
+  let packages
+  try {
+    packages = JSON.parse(readFileSync(join(dir, lockFile), 'utf8')).packages
+  } catch {
+    return []
+  }
+  const out = []
+  for (const [key, entry] of Object.entries(packages || {})) {
+    if (!key.startsWith('node_modules/') || key.includes('/node_modules/', 13) || entry?.optional) continue
+    if (!existsSync(join(dir, key, 'package.json'))) out.push(key.slice(13))
+  }
+  return out
+}
+
+// A copy-on-write clone of a folder: APFS clonefile on macOS (no extra disk
+// until a file changes), reflink where Linux's file system has it, else a
+// plain copy. False when cp fails, so the caller installs instead.
+function cloneDir(from, to) {
+  const args = process.platform === 'darwin' ? ['-cR', from, to] : ['-R', '--reflink=auto', from, to]
+  try {
+    execFileSync('cp', args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    return true
+  } catch {
+    rmSync(to, { recursive: true, force: true })
+    return false
+  }
+}
+
+// Clone the main checkout's node_modules when the lane's lock file is the same
+// and main's install holds every package the lock names, else run the install
+// command. 'none' when the project has no package.json.
+// A clone, not a symlink (Burrow V2.6/V2.8): Turbopack refuses a node_modules
+// that links outside the project root, and a lane that shares main's folder
+// shares its gaps too (main had no astronomy-engine, so every lane failed).
 function deps(w, lane, kit, install) {
   if (!existsSync(join(lane, 'package.json'))) return 'none'
   const lock = LOCKS.find(([f]) => existsSync(join(lane, f)))
   const same = lock && existsSync(join(w.main, lock[0])) && readFileSync(join(w.main, lock[0])).equals(readFileSync(join(lane, lock[0])))
-  if (same && existsSync(join(w.main, 'node_modules')) && !existsSync(join(lane, 'node_modules'))) {
-    symlinkSync(join(w.main, 'node_modules'), join(lane, 'node_modules'), 'dir')
-    // `node_modules/` in .gitignore matches a folder, not a symlink: exclude
-    // the link in the repo's own exclude file so the lane stays clean.
+  const have = existsSync(join(w.main, 'node_modules')) && !existsSync(join(lane, 'node_modules'))
+  const gaps = same && have ? missingDeps(w.main, lock[0]) : []
+  if (same && have && gaps.length === 0 && cloneDir(join(w.main, 'node_modules'), join(lane, 'node_modules'))) {
+    // `node_modules/` is in nearly every .gitignore; where it isn't, exclude
+    // it in the repo's own exclude file so the lane stays clean.
     let ignored = true
     try {
       git(lane, 'check-ignore', '-q', 'node_modules')
@@ -108,13 +148,46 @@ function deps(w, lane, kit, install) {
       ignored = false
     }
     if (!ignored) mkdirSync(join(w.common, 'info'), { recursive: true })
-    if (!ignored) appendFileSync(join(w.common, 'info', 'exclude'), '\n# lane.mjs: a lane\'s node_modules is a symlink to the main checkout\'s\n/node_modules\n')
-    return 'linked'
+    if (!ignored) appendFileSync(join(w.common, 'info', 'exclude'), '\n# lane.mjs: a lane\'s node_modules is a clone of the main checkout\'s\n/node_modules\n')
+    return 'cloned'
   }
-  if (!install) return 'skipped'
+  const why = gaps.length ? `; main's node_modules lacks ${gaps.slice(0, 3).join(', ')}${gaps.length > 3 ? ` and ${gaps.length - 3} more` : ''}` : ''
+  if (!install) return `skipped${why}`
   const cmd = typeof kit?.project?.install === 'string' ? kit.project.install : lock ? lock[1] : 'npm install'
   execFileSync('sh', ['-c', cmd], { cwd: lane, stdio: ['ignore', 'pipe', 'pipe'] })
-  return `installed (${cmd})`
+  return `installed (${cmd}${why})`
+}
+
+// The main checkout's gitignored `.env` files under supabase/ (the functions'
+// keys live in supabase/functions/.env), copied into the lane where it has
+// none. Returns the paths copied, for the lane line: names only, never values.
+// Burrow V2.8: AI1 stalled in a lane with no functions key.
+export function supabaseEnvs(main, lane) {
+  const out = []
+  const walk = (rel) => {
+    let entries
+    try {
+      entries = readdirSync(join(main, rel), { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      const r = join(rel, e.name)
+      if (e.isDirectory() && !['node_modules', '.temp', '.branches'].includes(e.name)) walk(r)
+      else if (e.isFile() && e.name === '.env' && !existsSync(join(lane, r))) {
+        try {
+          git(main, 'check-ignore', '-q', r)
+        } catch {
+          continue // tracked or not ignored: the worktree already has it, or it isn't a secret file
+        }
+        mkdirSync(join(lane, rel), { recursive: true })
+        copyFileSync(join(main, r), join(lane, r))
+        out.push(r)
+      }
+    }
+  }
+  walk('supabase')
+  return out.sort()
 }
 
 function dbLink(w, lane, kit, link) {
@@ -153,6 +226,8 @@ export async function add(name, opts = {}, cwd = process.cwd()) {
       copyFileSync(join(w.main, '.env.local'), join(path, '.env.local'))
       env = 'copied'
     }
+    const extra = supabaseEnvs(w.main, path)
+    if (extra.length) env = `${env === 'none' ? 'copied' : env} + ${extra.join(', ')}`
     const port = await claimPort(w, name, { path, branch }, kit, opts.port)
     const d = deps(w, path, kit, opts.install !== false)
     const db = dbLink(w, path, kit, opts.link !== false)
@@ -207,7 +282,8 @@ export function remove(name, cwd = process.cwd()) {
   if (existsSync(lane.path)) {
     const changes = git(lane.path, 'status', '--porcelain')
     if (changes) throw new Error(`Lane "${name}" has changes, left as it is:\n${changes}`)
-    // Drop the link first so nothing walks into the main checkout's node_modules.
+    // A lane made while lanes linked node_modules holds a link: drop it first so
+    // nothing walks into the main checkout's node_modules.
     const nm = join(lane.path, 'node_modules')
     try {
       if (lstatSync(nm).isSymbolicLink()) unlinkSync(nm)

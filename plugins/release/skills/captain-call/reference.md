@@ -117,7 +117,7 @@ The final ping becomes a short line in this session. Under `/cattle-drive`, befo
 - The draft PR's boxes: two lanes' read-modify-write of the body lost a tick (M11, kit 1.8), so builders never edit it.
 - A SendMessage follow-up to a reused agent ends with its own `[budget NM]` tag, the agent's new total: the first tag stays in its meta file, so without one a builder reused for step 2 is stopped on step 1's budget.
 - `step-done.mjs` (F1, kit 1.8), always with `--plan` and `--pr`: it reads the agent's used tokens and Hank's stop from Skyler and appends the row to `<plans>V<version>-steps.tsv`.
-  - It makes one PR body edit: the budget row, the tagged cheaper line under "Notes for review", the tick, and the `Spent: N of M expected (P %)` line. No separate timeline run, budget row or body edit.
+  - It makes one PR body edit: the budget row, the tagged cheaper line under "Notes for review", every `--tick` box (one flag per box; a box whose text starts with the id wins, and a tick that still hits two boxes ticks neither and lists them), and the `Spent: N of M expected (P %)` line. No separate timeline run, budget row or body edit.
 - The cheaper tags: `order` (an order would have carried it), `route` (a model or agent choice), `rule` (a standing rule), `drop` (stale or done).
   - `future-ted` reads only `route` and `rule`; it appends `order` lines to `.claude/standing-facts.md` at the wrap, and nobody else writes that file.
 - The composer's fixed half (Feature 2, kit 1.8): agent, model, effort, mode, the description with its tag, files, the tests that read them, the standing facts, the shell line and the cheaper ask.
