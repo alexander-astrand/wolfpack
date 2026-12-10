@@ -12,7 +12,8 @@
 // add: a worktree at <parent>/<Project>-lanes/<name> (beside the main
 //   checkout, never under .claude/), on branch <b> (default <name>; made from
 //   --base, default the main checkout's branch, when it doesn't exist yet).
-//   Then .env.local copied from the main checkout; node_modules cloned
+//   Then .env.local and every gitignored supabase/**/.env copied from the
+//   main checkout (the line names them, never their values); node_modules cloned
 //   (copy-on-write) from the main checkout when the lock files match and
 //   main's install holds every package the lock names, else the install
 //   command (kit.json project.install, else npm ci / pnpm / yarn / bun by the
@@ -157,6 +158,38 @@ function deps(w, lane, kit, install) {
   return `installed (${cmd}${why})`
 }
 
+// The main checkout's gitignored `.env` files under supabase/ (the functions'
+// keys live in supabase/functions/.env), copied into the lane where it has
+// none. Returns the paths copied, for the lane line: names only, never values.
+// Burrow V2.8: AI1 stalled in a lane with no functions key.
+export function supabaseEnvs(main, lane) {
+  const out = []
+  const walk = (rel) => {
+    let entries
+    try {
+      entries = readdirSync(join(main, rel), { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      const r = join(rel, e.name)
+      if (e.isDirectory() && !['node_modules', '.temp', '.branches'].includes(e.name)) walk(r)
+      else if (e.isFile() && e.name === '.env' && !existsSync(join(lane, r))) {
+        try {
+          git(main, 'check-ignore', '-q', r)
+        } catch {
+          continue // tracked or not ignored: the worktree already has it, or it isn't a secret file
+        }
+        mkdirSync(join(lane, rel), { recursive: true })
+        copyFileSync(join(main, r), join(lane, r))
+        out.push(r)
+      }
+    }
+  }
+  walk('supabase')
+  return out.sort()
+}
+
 function dbLink(w, lane, kit, link) {
   const ref = kit?.refs?.dev
   if (!link || !ref || !existsSync(join(w.main, 'supabase'))) return 'skipped'
@@ -193,6 +226,8 @@ export async function add(name, opts = {}, cwd = process.cwd()) {
       copyFileSync(join(w.main, '.env.local'), join(path, '.env.local'))
       env = 'copied'
     }
+    const extra = supabaseEnvs(w.main, path)
+    if (extra.length) env = `${env === 'none' ? 'copied' : env} + ${extra.join(', ')}`
     const port = await claimPort(w, name, { path, branch }, kit, opts.port)
     const d = deps(w, path, kit, opts.install !== false)
     const db = dbLink(w, path, kit, opts.link !== false)

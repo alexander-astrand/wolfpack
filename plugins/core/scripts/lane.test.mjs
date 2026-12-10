@@ -82,6 +82,23 @@ describe('lane', () => {
     expect(lane(main, 'add', 'y', '--no-install').stdout).toMatch(/deps skipped; main's node_modules lacks astronomy-engine/)
   })
 
+  it("copies main's gitignored supabase/**/.env into the lane and names it, but not a tracked one", () => {
+    const { root, main } = repo()
+    mkdirSync(join(main, 'supabase', 'functions'), { recursive: true })
+    writeFileSync(join(main, 'supabase', '.gitignore'), 'functions/.env\n')
+    writeFileSync(join(main, 'supabase', '.env'), 'TRACKED=1\n')
+    git(main, 'add', 'supabase')
+    git(main, 'commit', '-q', '-m', 'supabase')
+    writeFileSync(join(main, 'supabase', 'functions', '.env'), 'ANTHROPIC_API_KEY=sk-secret\n')
+    const r = lane(main, 'add', 'k')
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toMatch(/env copied \+ supabase\/functions\/\.env, db/)
+    expect(r.stdout).not.toContain('sk-secret')
+    const path = join(root, 'App-lanes', 'k')
+    expect(readFileSync(join(path, 'supabase', 'functions', '.env'), 'utf8')).toBe('ANTHROPIC_API_KEY=sk-secret\n')
+    expect(git(path, 'status', '--porcelain')).toBe('')
+  })
+
   // Kit 1.7 review: a failed install used to leave a half lane that a retry called "already exists".
   it('says the lane was made and how to clear it when the install fails', () => {
     const { root, main } = repo({ kit: { project: { install: 'exit 3' } }, modules: false })
