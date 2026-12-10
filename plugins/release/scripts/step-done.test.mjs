@@ -140,7 +140,39 @@ describe('editBody', () => {
     expect(editBody(BODY, { tick: 'step 9' }).notes[0]).toMatch(/no box/)
     const r = editBody(BODY, { tick: 'step' })
     expect(r.notes[0]).toMatch(/2 boxes/)
+    expect(r.notes[0]).toContain('- [ ] step 3 hank table')
+    expect(r.notes[0]).toContain('- [ ] step 4 tower')
     expect(r.body).not.toContain('[x]')
+  })
+
+  const IDS = ['- [x] D2 (T22, T2): day_items kinds', '- [ ] DS2 (T15): pick one', '- [ ] D20 (T9): more', '- [ ] SK1 (T21): sick day, after D2 lands', '- [ ] **B3** (T9): dead CSS'].join('\n')
+
+  it('ticks the box whose id leads it, not every box that mentions the id (V2.8 "D2")', () => {
+    const r = editBody(IDS.replace('[x] D2', '[ ] D2'), { tick: 'D2' })
+    expect(r.notes).toEqual([])
+    expect(r.body).toContain('- [x] D2 (T22, T2)')
+    expect(r.body).toContain('- [ ] SK1')
+    expect(r.body).toContain('- [ ] D20')
+  })
+
+  it('ticks several boxes in one edit, a bold id included', () => {
+    const r = editBody(IDS, { tick: ['SK1', 'B3', 'D20'] })
+    expect(r.notes).toEqual([])
+    expect(r.body.match(/- \[x\]/g)).toHaveLength(4)
+  })
+
+  it('falls back to any box holding the text, and lists them when it is more than one', () => {
+    expect(editBody(IDS, { tick: 'sick day' }).body).toContain('- [x] SK1')
+    const r = editBody(IDS, { tick: 'T9' })
+    expect(r.notes[0]).toMatch(/^2 boxes with "T9", none ticked; tick one of:\n {4}- \[ \] D20/)
+    expect(r.body).not.toContain('[x] D20')
+  })
+})
+
+describe('parseArgs --tick', () => {
+  it('keeps every --tick, not only the last', () => {
+    expect(parseArgs(['jeff', '--session', 's', '--tick', 'D2', '--tick', 'D3']).tick).toEqual(['D2', 'D3'])
+    expect(parseArgs(['jeff', '--session', 's']).tick).toEqual([])
   })
 })
 

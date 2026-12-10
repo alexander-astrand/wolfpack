@@ -7,7 +7,7 @@
 //
 // Usage: node step-done.mjs <agent> --step "<label>" --budget <N>M --session <transcript id>
 //          [--pr <n>] [--cheaper "<line>"] [--tag order|route|rule|drop]
-//          [--tick "<checkbox text>"] [--plan <plan file>] [--dir <transcript dir>]
+//          [--tick "<box id>" ...] [--plan <plan file>] [--dir <transcript dir>]
 //          [--hank-log <file>] [--log] [--dry]
 //
 // --log (with --plan) also appends the same clock-stamped line to the build
@@ -24,11 +24,16 @@
 //    reads it. c-3po's Budget table and future-ted read this file, not twelve
 //    navigator turns.
 // 3. With --pr, ONE body edit: the budget table row, the cheaper line under
-//    "Notes for review" with its tag, the --tick box ticked, and the cost line
+//    "Notes for review" with its tag, every --tick box ticked, and the cost line
 //    `Spent: N of M expected (P %)` refreshed (M from the plan's
 //    `Expected: ≈ NM` headline, N the session's total). Two lanes ticking
 //    the same body lost a tick (council M11), so the body is re-read right
 //    before the write and the edit redone once if it changed under us.
+//    --tick may be given several times (Burrow V2.6 lost 28 ticks when only
+//    the last one counted). Each names one box: a box whose text starts with
+//    it as a word (the box id, "D2") wins over one that only holds it
+//    somewhere; a tick that still hits two or more boxes ticks none of them
+//    and prints them, so the next call names the right one (Burrow V2.8).
 // --dry prints the steps row and the new body instead of writing either.
 // 4. Past 1.3x the plan's Expected, after the writes it prints a `STOP:` line
 //    and exits 1 (council F5); under away mode (`<plan>.away.md` exists) the
@@ -141,6 +146,17 @@ function sectionEnd(lines, from) {
   return i
 }
 
+// The PR's checkboxes one --tick names, as [line, index] pairs. A box whose
+// text starts with the tick as a whole word (`- [ ] D2 (T22): ...`, bold or
+// code marks allowed) wins; only when none does, any box holding the text.
+export function findBoxes(lines, tick) {
+  const boxes = lines.map((l, i) => [l, i]).filter(([l]) => /^\s*- \[[ xX]\] /.test(l))
+  const esc = tick.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const lead = new RegExp(`^\\s*- \\[[ xX]\\] [*\`_]*${esc}(?![\\w.-])`)
+  const exact = boxes.filter(([l]) => lead.test(l))
+  return exact.length ? exact : boxes.filter(([l]) => l.includes(tick))
+}
+
 /**
  * The new PR body. Pure: every change is a no-op when its input is missing.
  * Returns { body, notes } where notes says what didn't land (a box not found).
@@ -171,10 +187,11 @@ export function editBody(body, { budgetRow, cheaper, tick, cost }) {
     else lines.splice(sectionEnd(lines, head), 0, cheaper)
   }
 
-  if (tick) {
-    const hits = lines.map((l, i) => [l, i]).filter(([l]) => /^\s*- \[[ xX]\] /.test(l) && l.includes(tick))
-    if (hits.length === 0) notes.push(`no box with "${tick}"`)
-    else if (hits.length > 1) notes.push(`${hits.length} boxes with "${tick}", none ticked`)
+  // tick: one box text or a list of them (several --tick in one call).
+  for (const t of [tick ?? []].flat().filter(Boolean)) {
+    const hits = findBoxes(lines, t)
+    if (hits.length === 0) notes.push(`no box with "${t}"`)
+    else if (hits.length > 1) notes.push(`${hits.length} boxes with "${t}", none ticked; tick one of:\n${hits.map(([l]) => `    ${l.trim()}`).join('\n')}`)
     else {
       const [l, i] = hits[0]
       lines[i] = l.replace(/- \[ \] /, '- [x] ')
@@ -211,12 +228,13 @@ export function updatePr({ gh, pr, changes, dry = false }) {
 }
 
 export function parseArgs(argv) {
-  const o = { agent: null, step: '', budget: null, session: null, pr: null, cheaper: null, tag: null, tick: null, plan: null, dir: null, hankLog: null, dry: false, log: false }
-  const val = { '--step': 'step', '--budget': 'budget', '--session': 'session', '--pr': 'pr', '--cheaper': 'cheaper', '--tag': 'tag', '--tick': 'tick', '--plan': 'plan', '--dir': 'dir', '--hank-log': 'hankLog' }
+  const o = { agent: null, step: '', budget: null, session: null, pr: null, cheaper: null, tag: null, tick: [], plan: null, dir: null, hankLog: null, dry: false, log: false }
+  const val = { '--step': 'step', '--budget': 'budget', '--session': 'session', '--pr': 'pr', '--cheaper': 'cheaper', '--tag': 'tag', '--plan': 'plan', '--dir': 'dir', '--hank-log': 'hankLog' }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--dry') o.dry = true
     else if (a === '--log') o.log = true
+    else if (a === '--tick') o.tick.push(argv[++i])
     else if (val[a]) o[val[a]] = argv[++i]
     else if (a.startsWith('--')) throw new Error(`Unknown option ${a}`)
     else if (!o.agent) o.agent = a
@@ -302,7 +320,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     if (res.stop && !o.dry) process.exit(1)
   } catch (err) {
     console.error(err.message)
-    console.error('Usage: node step-done.mjs <agent> --step "<label>" --budget <N>M --session <id> [--pr <n>] [--cheaper "<line>" --tag order|route|rule|drop] [--tick "<box text>"] [--plan <plan file>] [--dry]')
+    console.error('Usage: node step-done.mjs <agent> --step "<label>" --budget <N>M --session <id> [--pr <n>] [--cheaper "<line>" --tag order|route|rule|drop] [--tick "<box id>" ...] [--plan <plan file>] [--dry]')
     process.exit(1)
   }
 }

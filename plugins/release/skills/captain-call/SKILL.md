@@ -96,7 +96,7 @@ Started by a `CHAIN ... ORDER` (`/cattle-drive <version> chain`): read `referenc
   - Only you tick, through `step-done.mjs`; builders never edit the body. The final ping lists open boxes with reasons; `/carousel` writes the description.
 - **Every Agent `description` starts with the agent's name and ends with its budget:** `chris-de-kok: step 3 setup page [budget 12M]` (15M ceiling; Hank enforces). A SendMessage to a reused agent carries the new total's tag.
 - **After each agent returns, one call:** `node ${CLAUDE_PLUGIN_ROOT}/scripts/step-done.mjs <agent> --step "<label>" --budget <N>M --session <id> --plan <plans>V<version>.md --pr <n>`.
-  - With `--cheaper "<line>" --tag order|route|rule|drop` and `--tick "<box>"`. Flags and tags: `reference.md`, `## Build: orders`.
+  - With `--cheaper "<line>" --tag order|route|rule|drop` and `--tick "<box id>"`, once per box (`--tick D2 --tick D3`). Flags and tags: `reference.md`, `## Build: orders`.
 - **The order composer:** before each spawn, `node ${CLAUDE_PLUGIN_ROOT}/scripts/compose-order.mjs --plan <plan> --step <id> --project <root>`, pasted as the order's fixed half.
   - You add the why, the taste lines, the shared parts (`composer.md`), the files, the check (`[builder-checks]`) and the branch; a browser check uses the signed-in :<project.devPort> tab.
 - **Plan rules go into every order that touches their surface,** each with its check, which the builder runs before it reports. A rule in prose only goes into `## Plan rules` first.
